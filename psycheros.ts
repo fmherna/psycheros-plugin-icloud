@@ -240,7 +240,9 @@ const icloudMailTool = makeTool(
   "icloud_mail",
   "Read and send my iCloud mail. Pass `action`: 'list_unread' (`limit`, " +
     "default 10), 'read' (`uid` from a list result — headers plus text body, " +
-    "truncated), 'send' (`to` — one address or an array, `subject`, `body` " +
+    "truncated; marks it read so it stops resurfacing, `mark_read=false` peeks), " +
+    "'mark_read'/'mark_unread' (`uids` — flip \\Seen in bulk), " +
+    "'send' (`to` — one address or an array, `subject`, `body` " +
     "plain text, optional `cc`), or 'reply' (`uid` + `body` — threads via " +
     "In-Reply-To and quotes the original). Sending exists only where the " +
     "operator has set the ALLOW_SEND gate, so every message leaves with " +
@@ -249,14 +251,22 @@ const icloudMailTool = makeTool(
   {
     type: "object",
     properties: {
-      action: actionEnum("list_unread", "read", "send", "reply"),
+      action: actionEnum(
+        "list_unread",
+        "read",
+        "mark_read",
+        "mark_unread",
+        "send",
+        "reply",
+      ),
       limit: {
         type: "integer",
         description: "list_unread: max messages. Default 10, max 25.",
       },
       uid: {
         type: "number",
-        description: "read: message uid from list_unread.",
+        description:
+          "read: message uid from list_unread. Reading marks it read (so it stops resurfacing); pass mark_read=false to peek.",
       },
       to: {
         type: "string",
@@ -267,7 +277,18 @@ const icloudMailTool = makeTool(
         description: "send: optional cc address(es), comma-separated.",
       },
       subject: { type: "string", description: "send: subject line." },
-      body: { type: "string", description: "send: plain-text body." },
+      body: { type: "string", description: "send/reply: plain-text body." },
+      mark_read: {
+        type: "boolean",
+        description:
+          "read: set false to leave the message unread (peek). Default true.",
+      },
+      uids: {
+        type: "array",
+        items: { type: "number" },
+        description:
+          "mark_read/mark_unread: one or more uids from list_unread.",
+      },
     },
   },
   mailHandler,

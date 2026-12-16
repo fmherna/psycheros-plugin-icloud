@@ -49,12 +49,12 @@ Revoking the old one cuts off any copy of the credential instantly.
 
 ## Tools
 
-| Tool              | Actions                                                           |
-| ----------------- | ----------------------------------------------------------------- |
-| `icloud_status`   | (none) — config, CalDAV discovery, IMAP reachability, cache age   |
-| `icloud_calendar` | `list` (next N days), `create` (timed or all-day), `delete`       |
-| `icloud_tasks`    | `list`, `add` (with due date), `complete`, `uncomplete`, `delete` |
-| `icloud_mail`     | `list_unread`, `read`, `send`/`reply` (gated — see below)         |
+| Tool              | Actions                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
+| `icloud_status`   | (none) — config, CalDAV discovery, IMAP reachability, cache age                                   |
+| `icloud_calendar` | `list` (next N days), `create` (timed or all-day), `delete`                                       |
+| `icloud_tasks`    | `list`, `add` (with due date), `complete`, `uncomplete`, `delete`                                 |
+| `icloud_mail`     | `list_unread`, `read` (marks read), `mark_read`/`mark_unread`, `send`/`reply` (gated — see below) |
 
 There is deliberately no mail send until the operator grants it: set
 `PSYCHEROS_PLUGIN_ICLOUD_ALLOW_SEND=1` in `.psycheros/plugin-secrets/icloud.env`
@@ -66,7 +66,9 @@ Sends go through STARTTLS with the same app-specific password; v1 sends plain
 text (attachments are a natural next step). **Replies thread**: `action="reply"`
 with a message's `uid` sets `In-Reply-To`/`References` from the original,
 derives the `Re:` subject, addresses the Reply-To sender, and quotes the
-original below the new text.
+original below the new text. **Reading marks as read**: `read` flips `\Seen` on
+the same connection (opt out with `mark_read=false` to peek), and
+`mark_read`/`mark_unread` flip it in bulk for a `list_unread` batch.
 
 ## Prompt hook
 

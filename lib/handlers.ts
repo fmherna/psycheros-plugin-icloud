@@ -30,6 +30,7 @@ import {
   quoteOriginal,
   readMessage,
   sendMail,
+  setRead,
 } from "./mail.ts";
 import {
   type GlanceDeps,
@@ -80,6 +81,26 @@ export function normalizeAddresses(
     return { error: `not valid email addresses: ${invalid.join(", ")}` };
   }
   return { addresses };
+}
+
+/**
+ * Gather message UIDs from `uid` (one) and/or `uids` (one or many) in
+ * whatever shape the caller used — a single number, a numeric string, or
+ * an array of either. Deduplicated, order preserved.
+ */
+export function collectUids(args: Record<string, unknown>): number[] {
+  const out: number[] = [];
+  const push = (value: unknown) => {
+    const n = typeof value === "number" ? value : Number(value);
+    if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n);
+  };
+  if (args["uid"] !== undefined) push(args["uid"]);
+  for (
+    const value of Array.isArray(args["uids"]) ? args["uids"] : [args["uids"]]
+  ) {
+    if (value !== undefined && value !== null) push(value);
+  }
+  return out;
 }
 
 function notConfigured(): HandlerResult {
@@ -533,14 +554,44 @@ export async function mailHandler(
             text: 'action "read" needs `uid` (from list_unread).',
           };
         }
-        const message = await readMessage(auth, uid);
+        // Reading marks the letter read so it stops resurfacing in
+        // list_unread; `mark_read: false` peeks without that.
+        const markRead = args["mark_read"] !== false;
+        const message = await readMessage(auth, uid, { markRead });
+        void refreshGlance(deps); // unread count just changed — keep the hook honest
         return {
           text: `From ${message.from} — "${message.subject}"\n` +
             (message.date
               ? `Received ${new Date(message.date).toLocaleString()}\n`
               : "") +
-            `\n${message.body}`,
+            `\n${message.body}` +
+            (markRead
+              ? message.markedRead
+                ? "\n\n(marked as read)"
+                : "\n\n(could not mark as read — it may resurface in list_unread)"
+              : "\n\n(left unread — peek)"),
           data: message,
+        };
+      }
+      case "mark_read":
+      case "mark_unread": {
+        const uids = collectUids(args);
+        if (uids.length === 0) {
+          return {
+            isError: true,
+            text: `action "${
+              actionOf(args)
+            }" needs \`uid\` or \`uids\` (from list_unread).`,
+          };
+        }
+        const read = actionOf(args) === "mark_read";
+        const count = await setRead(auth, uids, read);
+        void refreshGlance(deps);
+        return {
+          text: `Marked ${count} message(s) ${read ? "read" : "unread"}: ${
+            uids.join(", ")
+          }`,
+          data: { uids, read },
         };
       }
       case "send": {
@@ -683,7 +734,7 @@ export async function mailHandler(
         return {
           isError: true,
           text:
-            'Unknown action — icloud_mail supports action: "list_unread" | "read" | "send" | "reply" (send/reply require the operator\'s ALLOW_SEND gate).',
+            'Unknown action — icloud_mail supports action: "list_unread" | "read" (marks read by default) | "mark_read" | "mark_unread" | "send" | "reply" (send/reply require the operator\'s ALLOW_SEND gate).',
         };
     }
   } catch (error) {

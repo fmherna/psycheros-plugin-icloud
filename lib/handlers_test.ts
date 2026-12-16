@@ -6,7 +6,17 @@
  */
 
 import assert from "node:assert/strict";
-import { normalizeAddresses } from "./handlers.ts";
+import { collectUids, normalizeAddresses } from "./handlers.ts";
+
+Deno.test("uids gather from uid and/or uids in any numeric shape, deduplicated", () => {
+  assert.deepEqual(collectUids({ uid: 13 }), [13]);
+  assert.deepEqual(collectUids({ uids: [13, 14, 13] }), [13, 14]);
+  assert.deepEqual(collectUids({ uid: 13, uids: [14, "15"] }), [13, 14, 15]);
+  assert.deepEqual(collectUids({ uids: 14 }), [14]);
+  // junk is dropped, not fatal
+  assert.deepEqual(collectUids({ uids: [0, -1, 2.5, "x", null, 7] }), [7]);
+  assert.deepEqual(collectUids({}), []);
+});
 
 Deno.test("addresses accept one address, comma lists, and arrays", () => {
   assert.deepEqual(normalizeAddresses("a@b.com"), { addresses: ["a@b.com"] });

@@ -27,6 +27,8 @@ export interface MailSummary {
 export interface MailMessage extends MailSummary {
   body: string;
   truncated: boolean;
+  /** True when the read flipped \Seen (false for peeks or failed stores). */
+  markedRead: boolean;
 }
 
 // Type-only import: resolved at check time, stripped at runtime. The real
@@ -191,6 +193,37 @@ export function quoteOriginal(text: string): string {
   return lines.length > QUOTE_MAX_LINES ? `${quoted}\n> …` : quoted;
 }
 
+/**
+ * Late IMAP socket events must never reach the process floor.
+ *
+ * imapflow's error routing rejects whatever promise owns a failure: the
+ * pending connect, the STARTTLS upgrade, the in-flight request. But when
+ * NO promise owns it — a socket that goes quiet between commands —
+ * emitError falls through to `client.emit("error")`, and an EventEmitter
+ * with no "error" listener turns that emit into a thrown exception. A
+ * throw from a timer callback is an uncaught error, and an uncaught error
+ * kills the daemon: this exact shape (Uncaught "Socket timeout" out of
+ * imapflow's socket-timeout handler) crashed the daemon twice in the
+ * night of Nov 3→4, 2026.
+ *
+ * Every mail operation here awaits its own promises and gets its
+ * rejections that way; this listener only owns what nobody else does. The
+ * connection is already dead by the time it fires (imapflow closes it
+ * before emitting), so it logs and moves on.
+ */
+export interface ErrorEmitter {
+  on(event: "error", listener: (err: Error) => void): unknown;
+}
+
+export function attachLateErrorGuard(
+  client: ErrorEmitter,
+  onError?: (err: Error) => void,
+): void {
+  client.on("error", (err) => {
+    if (onError) onError(err);
+  });
+}
+
 async function connect(deps: MailDeps): Promise<ImapFlow> {
   const { ImapFlow: Ctor } = await import("npm:imapflow@1.7.8");
   const client = new Ctor({
@@ -202,6 +235,12 @@ async function connect(deps: MailDeps): Promise<ImapFlow> {
     greetingTimeout: 20_000,
     socketTimeout: 30_000,
     logger: false,
+  });
+  attachLateErrorGuard(client, (err) => {
+    console.warn(
+      "[icloud] late IMAP connection error (no pending operation owned it):",
+      err.message,
+    );
   });
   await client.connect();
   return client;
@@ -261,12 +300,20 @@ export async function listUnread(
 
 const MAX_BODY_CHARS = 6_000;
 
+/**
+ * Read one message. Marks it \Seen afterwards by default — reading should
+ * mean read, or the same letters keep surfacing in list_unread forever.
+ * Pass `{ markRead: false }` to peek. The flag store happens on the same
+ * connection as the fetch, so marking costs no extra IMAP session.
+ */
 export async function readMessage(
   deps: MailDeps,
   uid: number,
+  opts: { markRead?: boolean } = {},
 ): Promise<MailMessage> {
   const client = await connect(deps);
   const lock = await client.getMailboxLock("INBOX");
+  let markedRead = false;
   try {
     const message = await client.fetchOne(
       uid,
@@ -280,6 +327,19 @@ export async function readMessage(
       ? new TextDecoder().decode(message.source)
       : "";
     const { text, truncated } = extractTextBody(source);
+    if (opts.markRead !== false) {
+      // Best-effort: a flag-store failure must not cost the entity the
+      // letter it already has in hand.
+      try {
+        await client.messageFlagsAdd(uid, ["\\Seen"], { uid: true });
+        markedRead = true;
+      } catch (error) {
+        console.warn(
+          "[icloud] could not mark message read:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
     return {
       uid,
       from: envelopeFrom(message.envelope?.from),
@@ -287,7 +347,39 @@ export async function readMessage(
       date: message.envelope?.date?.toISOString(),
       body: text,
       truncated,
+      markedRead,
     };
+  } finally {
+    lock.release();
+    try {
+      await client.logout();
+    } catch {
+      // connection already gone — nothing to clean up
+    }
+  }
+}
+
+/**
+ * Set or clear \Seen on any number of messages in one go — for clearing
+ * a list_unread batch after the entity has already read them in context.
+ * Returns how many UIDs were accepted.
+ */
+export async function setRead(
+  deps: MailDeps,
+  uids: number[],
+  read: boolean,
+): Promise<number> {
+  const unique = [
+    ...new Set(uids.filter((uid) => Number.isInteger(uid) && uid > 0)),
+  ];
+  if (unique.length === 0) return 0;
+  const client = await connect(deps);
+  const lock = await client.getMailboxLock("INBOX");
+  try {
+    await (read
+      ? client.messageFlagsAdd(unique, ["\\Seen"], { uid: true })
+      : client.messageFlagsRemove(unique, ["\\Seen"], { uid: true }));
+    return unique.length;
   } finally {
     lock.release();
     try {

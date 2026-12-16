@@ -179,18 +179,35 @@ const icloudMailTool = makeTool(
   "icloud_mail",
   "Read and send my iCloud mail. Pass `action`: 'list_unread' (`limit`, " +
     "default 10), 'read' (`uid` from a list result — headers plus text body, " +
-    "truncated), 'send' (`to` — one address or an array, `subject`, `body` " +
+    "truncated; marks it read so it stops resurfacing, `mark_read=false` peeks), " +
+    "'mark_read'/'mark_unread' (`uids` — flip \\Seen in bulk), " +
+    "'send' (`to` — one address or an array, `subject`, `body` " +
     "plain text, optional `cc`), or 'reply' (`uid` + `body` — threads via " +
     "In-Reply-To and quotes the original). Sending exists only where the " +
     "operator has set the ALLOW_SEND gate, so every message leaves with " +
     "their blessing as well as mine; I write send text as carefully as I " +
     "would speak it aloud.",
   {
-    action: actionSchema("list_unread", "read", "send", "reply"),
+    action: actionSchema(
+      "list_unread",
+      "read",
+      "mark_read",
+      "mark_unread",
+      "send",
+      "reply",
+    ),
     limit: z.number().int().optional().describe(
       "list_unread: max messages. Default 10, max 25.",
     ),
-    uid: z.number().optional().describe("read: message uid from list_unread."),
+    uid: z.number().optional().describe(
+      "read: message uid from list_unread. Reading marks it read (so it stops resurfacing); pass mark_read=false to peek.",
+    ),
+    mark_read: z.boolean().optional().describe(
+      "read: set false to leave the message unread (peek). Default true.",
+    ),
+    uids: z.array(z.number()).optional().describe(
+      "mark_read/mark_unread: one or more uids from list_unread.",
+    ),
     to: z.union([z.string(), z.array(z.string())]).optional().describe(
       "send: recipient address, or an array of them.",
     ),
@@ -198,7 +215,7 @@ const icloudMailTool = makeTool(
       "send: optional cc address(es).",
     ),
     subject: z.string().optional().describe("send: subject line."),
-    body: z.string().optional().describe("send: plain-text body."),
+    body: z.string().optional().describe("send/reply: plain-text body."),
   },
   mailHandler,
 );
